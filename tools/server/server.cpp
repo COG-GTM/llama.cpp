@@ -32,6 +32,12 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
 using json = nlohmann::ordered_json;
 
 constexpr int HTTP_POLLING_SECONDS = 1;
@@ -283,7 +289,6 @@ struct server_task {
     struct slot_action {
         int slot_id;
         std::string filename;
-        std::string filepath;
     };
     slot_action slot_action;
 
@@ -2737,20 +2742,118 @@ struct server_context {
         return ret;
     }
 
-    // checks that the per-owner directory holding filepath is a real directory (not a symlink), creating it
-    // with owner-only permissions if requested; the save root itself is left to the operator
-    static bool prepare_owner_save_dir(const std::string & filepath, bool create) {
-        const std::filesystem::path dir = std::filesystem::path(filepath).parent_path();
+    // opens filename inside the save root, in the owner's subdirectory when owner is set, without following
+    // symlinks. On POSIX the directory is opened with O_NOFOLLOW and the file with openat, so neither can be
+    // swapped for a symlink between the checks and the open; the owner directory must belong to the server user
+    // and not be writable by group or others, so nobody else can plant entries in it. Nothing is logged here,
+    // because the owner directory name is derived from the API key.
+    static FILE * open_slot_save_file(const std::string & root, const std::string & owner, const std::string & filename, bool write) {
+#ifndef _WIN32
+        const int root_fd = open(root.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        if (root_fd < 0) {
+            return nullptr;
+        }
+        int dir_fd = root_fd;
+        if (!owner.empty()) {
+            if (write && mkdirat(root_fd, owner.c_str(), 0700) != 0 && errno != EEXIST) {
+                close(root_fd);
+                return nullptr;
+            }
+            dir_fd = openat(root_fd, owner.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+            close(root_fd);
+            if (dir_fd < 0) {
+                return nullptr;
+            }
+            struct stat st;
+            if (fstat(dir_fd, &st) != 0 || st.st_uid != geteuid() || (st.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
+                close(dir_fd);
+                return nullptr;
+            }
+        }
+        const int flags = (write ? (O_WRONLY | O_CREAT | O_TRUNC) : O_RDONLY) | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC;
+        const int fd = openat(dir_fd, filename.c_str(), flags, 0600);
+        close(dir_fd);
+        if (fd < 0) {
+            return nullptr;
+        }
+        struct stat st;
+        if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) {
+            close(fd);
+            return nullptr;
+        }
+        FILE * file = fdopen(fd, write ? "wb" : "rb");
+        if (file == nullptr) {
+            close(fd);
+        }
+        return file;
+#else
         std::error_code ec;
-        if (create && std::filesystem::create_directory(dir, ec)) {
-            std::filesystem::permissions(dir, std::filesystem::perms::owner_all, std::filesystem::perm_options::replace, ec);
-            return !ec;
+        std::string dir = root;
+        if (!owner.empty()) {
+            dir += owner + DIRECTORY_SEPARATOR;
+            if (write) {
+                std::filesystem::create_directory(std::filesystem::path(dir), ec);
+                if (ec) {
+                    return nullptr;
+                }
+            }
+            const auto dir_status = std::filesystem::symlink_status(std::filesystem::path(dir), ec);
+            if (ec || !std::filesystem::is_directory(dir_status)) {
+                return nullptr;
+            }
         }
-        if (ec) {
-            return false;
+        const std::string filepath = dir + filename;
+        const auto file_status = std::filesystem::symlink_status(std::filesystem::path(filepath), ec);
+        if (ec || (std::filesystem::exists(file_status) && !std::filesystem::is_regular_file(file_status))) {
+            return nullptr;
         }
-        const auto status = std::filesystem::symlink_status(dir, ec);
-        return !ec && std::filesystem::is_directory(status);
+        if (!write && !std::filesystem::is_regular_file(file_status)) {
+            return nullptr;
+        }
+        return ggml_fopen(filepath.c_str(), write ? "wb" : "rb");
+#endif
+    }
+
+    // writes the slot's tokens and sequence state in the llama_state_seq_save_file format and closes file
+    static size_t slot_state_save(llama_context * ctx, FILE * file, llama_seq_id seq_id, const llama_tokens & tokens) {
+        std::vector<uint8_t> state(llama_state_seq_get_size(ctx, seq_id));
+        bool ok = llama_state_seq_get_data(ctx, state.data(), state.size(), seq_id) == state.size();
+
+        const uint32_t header[3] = { LLAMA_STATE_SEQ_MAGIC, LLAMA_STATE_SEQ_VERSION, (uint32_t) tokens.size() };
+        ok = ok && fwrite(header, sizeof(header), 1, file) == 1;
+        ok = ok && (tokens.empty() || fwrite(tokens.data(), sizeof(llama_token), tokens.size(), file) == tokens.size());
+        ok = ok && (state.empty() || fwrite(state.data(), 1, state.size(), file) == state.size());
+        ok = fclose(file) == 0 && ok;
+
+        return ok ? sizeof(header) + sizeof(llama_token) * tokens.size() + state.size() : 0;
+    }
+
+    // reads a file in the llama_state_seq_save_file format into the slot's sequence and closes file
+    static size_t slot_state_load(llama_context * ctx, FILE * file, llama_seq_id seq_id, llama_tokens & tokens, size_t n_token_capacity) {
+        uint32_t header[3] = {};
+        bool ok = fread(header, sizeof(header), 1, file) == 1 &&
+                  header[0] == LLAMA_STATE_SEQ_MAGIC && header[1] == LLAMA_STATE_SEQ_VERSION && header[2] <= n_token_capacity;
+        if (ok) {
+            tokens.resize(header[2]);
+            ok = tokens.empty() || fread(tokens.data(), sizeof(llama_token), tokens.size(), file) == tokens.size();
+        }
+
+        std::vector<uint8_t> state;
+        if (ok) {
+            uint8_t buf[1 << 16];
+            size_t n;
+            while ((n = fread(buf, 1, sizeof(buf), file)) > 0) {
+                state.insert(state.end(), buf, buf + n);
+            }
+            ok = !ferror(file) && !state.empty();
+        }
+        fclose(file);
+        if (!ok) {
+            return 0;
+        }
+
+        const size_t nread = llama_state_seq_set_data(ctx, state.data(), state.size(), seq_id);
+        return nread == 0 ? 0 : sizeof(header) + sizeof(llama_token) * tokens.size() + nread;
     }
 
     bool launch_slot_with_task(server_slot & slot, server_task && task) {
@@ -3512,15 +3615,19 @@ struct server_context {
                     const int64_t t_start = ggml_time_us();
 
                     std::string filename = task.slot_action.filename;
-                    std::string filepath = task.slot_action.filepath;
 
-                    if (!task.owner.empty() && !prepare_owner_save_dir(filepath, true)) {
-                        send_error(task, "Unable to use slot save directory", ERROR_TYPE_SERVER);
+                    FILE * file = open_slot_save_file(params_base.slot_save_path, task.owner, filename, true);
+                    if (file == nullptr) {
+                        send_error(task, "Unable to open slot save file", ERROR_TYPE_SERVER);
                         break;
                     }
 
                     const llama_tokens & tokens = slot->prompt.tokens.get_text_tokens();
-                    const size_t nwrite = llama_state_seq_save_file(ctx, filepath.c_str(), slot->id, tokens.data(), token_count);
+                    const size_t nwrite = slot_state_save(ctx, file, slot->id, tokens);
+                    if (nwrite == 0) {
+                        send_error(task, "Unable to write slot save file", ERROR_TYPE_SERVER);
+                        break;
+                    }
 
                     const int64_t t_end = ggml_time_us();
                     const double t_save_ms = (t_end - t_start) / 1000.0;
@@ -3559,23 +3666,21 @@ struct server_context {
                     const int64_t t_start = ggml_time_us();
 
                     std::string filename = task.slot_action.filename;
-                    std::string filepath = task.slot_action.filepath;
 
-                    if (!task.owner.empty() && !prepare_owner_save_dir(filepath, false)) {
+                    FILE * file = open_slot_save_file(params_base.slot_save_path, task.owner, filename, false);
+                    if (file == nullptr) {
                         send_error(task, "Unable to restore slot, invalid slot save file", ERROR_TYPE_INVALID_REQUEST);
                         break;
                     }
 
                     llama_tokens tokens;
-                    tokens.resize(slot->n_ctx);
-                    size_t token_count = 0;
-                    size_t nread = llama_state_seq_load_file(ctx, filepath.c_str(), slot->id, tokens.data(), tokens.size(), &token_count);
+                    size_t nread = slot_state_load(ctx, file, slot->id, tokens, slot->n_ctx);
+                    const size_t token_count = tokens.size();
                     if (nread == 0) {
                         slot->prompt.tokens.clear(); // KV may already been invalidated?
                         send_error(task, "Unable to restore slot, no available space in KV cache or invalid slot save file", ERROR_TYPE_INVALID_REQUEST);
                         break;
                     }
-                    tokens.resize(token_count);
                     slot->prompt.tokens.clear();
                     slot->prompt.tokens.insert(tokens);
                     slot->prompt.owner = task.owner;
@@ -4846,20 +4951,15 @@ int main(int argc, char ** argv) {
         res.status = 200; // HTTP OK
     };
 
-    const auto handle_slots_save = [&ctx_server, &res_error, &res_ok, &params, &get_request_owner](const httplib::Request & req, httplib::Response & res, int id_slot) {
+    const auto handle_slots_save = [&ctx_server, &res_error, &res_ok, &get_request_owner](const httplib::Request & req, httplib::Response & res, int id_slot) {
         json request_data = json::parse(req.body);
         std::string filename = request_data.at("filename");
         if (!fs_validate_filename(filename)) {
             res_error(res, format_error_response("Invalid filename", ERROR_TYPE_INVALID_REQUEST));
             return;
         }
-        const std::string owner = get_request_owner(req);
         // save files are namespaced per API key so one key cannot read or overwrite another key's files
-        std::string save_dir = params.slot_save_path;
-        if (!owner.empty()) {
-            save_dir += owner + DIRECTORY_SEPARATOR;
-        }
-        std::string filepath = save_dir + filename;
+        const std::string owner = get_request_owner(req);
 
         int task_id = ctx_server.queue_tasks.get_new_id();
         {
@@ -4868,7 +4968,6 @@ int main(int argc, char ** argv) {
             task.owner = owner;
             task.slot_action.slot_id  = id_slot;
             task.slot_action.filename = filename;
-            task.slot_action.filepath = filepath;
 
             ctx_server.queue_results.add_waiting_task_id(task_id);
             ctx_server.queue_tasks.post(std::move(task));
@@ -4885,7 +4984,7 @@ int main(int argc, char ** argv) {
         res_ok(res, result->to_json());
     };
 
-    const auto handle_slots_restore = [&ctx_server, &res_error, &res_ok, &params, &get_request_owner](const httplib::Request & req, httplib::Response & res, int id_slot) {
+    const auto handle_slots_restore = [&ctx_server, &res_error, &res_ok, &get_request_owner](const httplib::Request & req, httplib::Response & res, int id_slot) {
         json request_data = json::parse(req.body);
         std::string filename = request_data.at("filename");
         if (!fs_validate_filename(filename)) {
@@ -4893,11 +4992,6 @@ int main(int argc, char ** argv) {
             return;
         }
         const std::string owner = get_request_owner(req);
-        std::string filepath = params.slot_save_path;
-        if (!owner.empty()) {
-            filepath += owner + DIRECTORY_SEPARATOR;
-        }
-        filepath += filename;
 
         int task_id = ctx_server.queue_tasks.get_new_id();
         {
@@ -4906,7 +5000,6 @@ int main(int argc, char ** argv) {
             task.owner = owner;
             task.slot_action.slot_id  = id_slot;
             task.slot_action.filename = filename;
-            task.slot_action.filepath = filepath;
 
             ctx_server.queue_results.add_waiting_task_id(task_id);
             ctx_server.queue_tasks.post(std::move(task));

@@ -1,4 +1,6 @@
+import hashlib
 import os
+import shutil
 import pytest
 from utils import *
 
@@ -105,6 +107,7 @@ def test_slot_actions_isolated_between_api_keys(monkeypatch):
     server.api_key = "key-alice"
     server.extra_api_keys = ["key-mallory"]
     server.server_slots = True
+    assert server.slot_save_path is not None
     os.makedirs(server.slot_save_path, exist_ok=True)
     server.start()
     alice = {"Authorization": "Bearer key-alice"}
@@ -184,3 +187,98 @@ def test_slot_actions_isolated_between_api_keys(monkeypatch):
     })
     assert res.status_code == 200
     assert res.body["timings"]["prompt_n"] == alice_prompt_n
+
+
+def _reset_path(path: str):
+    if os.path.islink(path) or os.path.isfile(path):
+        os.unlink(path)
+    elif os.path.isdir(path):
+        shutil.rmtree(path)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX symlink and permission semantics")
+def test_slot_save_files_do_not_follow_symlinks():
+    global server
+    server.api_key = "key-alice"
+    server.extra_api_keys = ["key-mallory", "key-eve"]
+    server.n_slots = 3
+    server.server_slots = True
+    assert server.slot_save_path is not None
+    root = server.slot_save_path
+    os.makedirs(root, exist_ok=True)
+
+    def owner_dir(key: str) -> str:
+        return os.path.join(root, hashlib.sha256(key.encode()).hexdigest())
+
+    outside = os.path.abspath("./tmp_outside")
+    _reset_path(outside)
+    os.makedirs(outside)
+    target = os.path.join(outside, "target.bin")
+    with open(target, "wb") as f:
+        f.write(b"original")
+
+    # Alice's directory holds a symlink pointing outside the save root
+    alice_dir = owner_dir("key-alice")
+    _reset_path(alice_dir)
+    os.makedirs(alice_dir, mode=0o700)
+    os.symlink(target, os.path.join(alice_dir, "link.bin"))
+
+    # Mallory's directory is itself a symlink to a directory outside the save root
+    mallory_dir = owner_dir("key-mallory")
+    _reset_path(mallory_dir)
+    os.symlink(outside, mallory_dir)
+
+    # Eve's directory is writable by other users
+    eve_dir = owner_dir("key-eve")
+    _reset_path(eve_dir)
+    os.makedirs(eve_dir)
+    os.chmod(eve_dir, 0o777)
+
+    server.start()
+    alice = {"Authorization": "Bearer key-alice"}
+    mallory = {"Authorization": "Bearer key-mallory"}
+    eve = {"Authorization": "Bearer key-eve"}
+
+    for slot, headers in ((0, alice), (1, mallory)):
+        res = server.make_request("POST", "/completion", headers=headers, data={
+            "prompt": "What is the capital of France?",
+            "id_slot": slot,
+            "cache_prompt": True,
+        })
+        assert res.status_code == 200
+
+    # a symlinked file is neither written through nor read from
+    res = server.make_request("POST", "/slots/0?action=save", headers=alice, data={"filename": "link.bin"})
+    assert res.status_code == 500
+    res = server.make_request("POST", "/slots/0?action=restore", headers=alice, data={"filename": "link.bin"})
+    assert res.status_code == 400
+    with open(target, "rb") as f:
+        assert f.read() == b"original"
+
+    # a symlinked owner directory is neither written into nor read from
+    res = server.make_request("POST", "/slots/1?action=save", headers=mallory, data={"filename": "mallory.bin"})
+    assert res.status_code == 500
+    assert not os.path.exists(os.path.join(outside, "mallory.bin"))
+    res = server.make_request("POST", "/slots/1?action=restore", headers=mallory, data={"filename": "target.bin"})
+    assert res.status_code == 400
+
+    # an owner directory others can write to is refused, and works once it is private
+    res = server.make_request("POST", "/completion", headers=eve, data={
+        "prompt": "What is the capital of France?",
+        "id_slot": 2,
+        "cache_prompt": True,
+    })
+    assert res.status_code == 200
+    res = server.make_request("POST", "/slots/2?action=save", headers=eve, data={"filename": "eve.bin"})
+    assert res.status_code == 500
+    os.chmod(eve_dir, 0o700)
+    res = server.make_request("POST", "/slots/2?action=save", headers=eve, data={"filename": "eve.bin"})
+    assert res.status_code == 200
+    res = server.make_request("POST", "/slots/2?action=restore", headers=eve, data={"filename": "eve.bin"})
+    assert res.status_code == 200
+
+    # Alice can still save and restore normal files in her directory
+    res = server.make_request("POST", "/slots/0?action=save", headers=alice, data={"filename": "alice.bin"})
+    assert res.status_code == 200
+    res = server.make_request("POST", "/slots/0?action=restore", headers=alice, data={"filename": "alice.bin"})
+    assert res.status_code == 200
