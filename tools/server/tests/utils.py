@@ -68,6 +68,7 @@ class ServerProcess:
     n_predict: int | None = None
     n_prompts: int | None = 0
     slot_save_path: str | None = None
+    slot_admin_key: str | None = None
     id_slot: int | None = None
     cache_prompt: bool | None = None
     n_slots: int | None = None
@@ -78,7 +79,7 @@ class ServerProcess:
     server_embeddings: bool | None = False
     server_reranking: bool | None = False
     server_metrics: bool | None = False
-    server_slots: bool | None = False
+    server_slots: bool | None = None
     pooling: str | None = None
     draft: int | None = None
     api_key: str | None = None
@@ -159,9 +160,9 @@ class ServerProcess:
             server_args.append("--reranking")
         if self.server_metrics:
             server_args.append("--metrics")
-        if self.server_slots:
+        if self.server_slots is True:
             server_args.append("--slots")
-        else:
+        elif self.server_slots is False:
             server_args.append("--no-slots")
         if self.pooling:
             server_args.extend(["--pooling", self.pooling])
@@ -181,6 +182,8 @@ class ServerProcess:
             server_args.extend(["--n-predict", self.n_predict])
         if self.slot_save_path:
             server_args.extend(["--slot-save-path", self.slot_save_path])
+        if self.slot_admin_key:
+            server_args.extend(["--slot-admin-key", self.slot_admin_key])
         if self.n_ga:
             server_args.extend(["--grp-attn-n", self.n_ga])
         if self.n_ga_w:

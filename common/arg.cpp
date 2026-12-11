@@ -3406,7 +3406,7 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
     ).set_examples({LLAMA_EXAMPLE_SERVER}).set_env("LLAMA_ARG_ENDPOINT_PROPS"));
     add_opt(common_arg(
         {"--slots"},
-        string_format("enable slots monitoring endpoint (default: %s)", params.endpoint_slots ? "enabled" : "disabled"),
+        string_format("enable slots monitoring endpoint; it exposes the prompts and outputs of all slots (default: %s)", params.endpoint_slots ? "enabled" : "disabled"),
         [](common_params & params) {
             params.endpoint_slots = true;
         }
@@ -3429,6 +3429,13 @@ common_params_context common_params_parser_init(common_params & params, llama_ex
             }
         }
     ).set_examples({LLAMA_EXAMPLE_SERVER}));
+    add_opt(common_arg(
+        {"--slot-admin-key"}, "KEY",
+        "admin key required (as `Authorization: Bearer KEY`) for slot save/restore/erase; also required for GET /slots when set. Slot actions are disabled without it (default: none)",
+        [](common_params & params, const std::string & value) {
+            params.slot_admin_key = value;
+        }
+    ).set_examples({LLAMA_EXAMPLE_SERVER}).set_env("LLAMA_ARG_SLOT_ADMIN_KEY"));
     add_opt(common_arg(
         {"--jinja"},
         "use jinja template for chat (default: disabled)",

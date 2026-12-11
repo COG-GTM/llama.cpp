@@ -447,13 +447,14 @@ struct common_params {
 
     // "advanced" endpoints are disabled by default for better security
     bool webui            = true;
-    bool endpoint_slots   = true;
+    bool endpoint_slots   = false;
     bool endpoint_props   = false; // only control POST requests, not GET
     bool endpoint_metrics = false;
 
     bool log_json = false;
 
     std::string slot_save_path;
+    std::string slot_admin_key; // required for /slots/:id_slot actions and, when set, for GET /slots
 
     float slot_prompt_similarity = 0.1f;
 

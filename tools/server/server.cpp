@@ -4507,7 +4507,15 @@ int main(int argc, char ** argv) {
     // Middlewares
     //
 
-    auto middleware_validate_api_key = [&params, &res_error](const httplib::Request & req, httplib::Response & res) {
+    const auto has_slot_admin_key = [&params](const httplib::Request & req) {
+        const std::string prefix = "Bearer ";
+        const std::string auth_header = req.get_header_value("Authorization");
+        return !params.slot_admin_key.empty()
+            && auth_header.compare(0, prefix.size(), prefix) == 0
+            && auth_header.substr(prefix.size()) == params.slot_admin_key;
+    };
+
+    auto middleware_validate_api_key = [&params, &res_error, &has_slot_admin_key](const httplib::Request & req, httplib::Response & res) {
         static const std::unordered_set<std::string> public_endpoints = {
             "/health",
             "/v1/health",
@@ -4535,6 +4543,11 @@ int main(int argc, char ** argv) {
             if (std::find(params.api_keys.begin(), params.api_keys.end(), received_api_key) != params.api_keys.end()) {
                 return true; // API key is valid
             }
+        }
+
+        // the slot admin key is only valid for the slots endpoints
+        if (req.path.rfind("/slots", 0) == 0 && has_slot_admin_key(req)) {
+            return true;
         }
 
         // API key is invalid or not provided
@@ -4596,6 +4609,11 @@ int main(int argc, char ** argv) {
     const auto handle_slots = [&](const httplib::Request & req, httplib::Response & res) {
         if (!params.endpoint_slots) {
             res_error(res, format_error_response("This server does not support slots endpoint. Start it with `--slots`", ERROR_TYPE_NOT_SUPPORTED));
+            return;
+        }
+
+        if (!params.slot_admin_key.empty() && !has_slot_admin_key(req)) {
+            res_error(res, format_error_response("The slots endpoint requires the slot admin key", ERROR_TYPE_AUTHENTICATION));
             return;
         }
 
@@ -4821,9 +4839,14 @@ int main(int argc, char ** argv) {
         res_ok(res, result->to_json());
     };
 
-    const auto handle_slots_action = [&params, &res_error, &handle_slots_save, &handle_slots_restore, &handle_slots_erase](const httplib::Request & req, httplib::Response & res) {
-        if (params.slot_save_path.empty()) {
-            res_error(res, format_error_response("This server does not support slots action. Start it with `--slot-save-path`", ERROR_TYPE_NOT_SUPPORTED));
+    const auto handle_slots_action = [&params, &res_error, &has_slot_admin_key, &handle_slots_save, &handle_slots_restore, &handle_slots_erase](const httplib::Request & req, httplib::Response & res) {
+        if (params.slot_save_path.empty() || params.slot_admin_key.empty()) {
+            res_error(res, format_error_response("This server does not support slots action. Start it with `--slot-save-path` and `--slot-admin-key`", ERROR_TYPE_NOT_SUPPORTED));
+            return;
+        }
+
+        if (!has_slot_admin_key(req)) {
+            res_error(res, format_error_response("Slots action requires the slot admin key", ERROR_TYPE_AUTHENTICATION));
             return;
         }
 

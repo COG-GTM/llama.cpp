@@ -186,9 +186,10 @@ The project is under active development, and we are [looking for feedback and co
 | `--cache-reuse N` | min chunk size to attempt reusing from the cache via KV shifting (default: 0)<br/>[(card)](https://ggml.ai/f0.png)<br/>(env: LLAMA_ARG_CACHE_REUSE) |
 | `--metrics` | enable prometheus compatible metrics endpoint (default: disabled)<br/>(env: LLAMA_ARG_ENDPOINT_METRICS) |
 | `--props` | enable changing global properties via POST /props (default: disabled)<br/>(env: LLAMA_ARG_ENDPOINT_PROPS) |
-| `--slots` | enable slots monitoring endpoint (default: enabled)<br/>(env: LLAMA_ARG_ENDPOINT_SLOTS) |
+| `--slots` | enable slots monitoring endpoint; it exposes the prompts and outputs of all slots (default: disabled)<br/>(env: LLAMA_ARG_ENDPOINT_SLOTS) |
 | `--no-slots` | disables slots monitoring endpoint<br/>(env: LLAMA_ARG_NO_ENDPOINT_SLOTS) |
 | `--slot-save-path PATH` | path to save slot kv cache (default: disabled) |
+| `--slot-admin-key KEY` | admin key required (as `Authorization: Bearer KEY`) for slot save/restore/erase; also required for GET /slots when set. Slot actions are disabled without it (default: none)<br/>(env: LLAMA_ARG_SLOT_ADMIN_KEY) |
 | `--jinja` | use jinja template for chat (default: disabled)<br/>(env: LLAMA_ARG_JINJA) |
 | `--reasoning-format FORMAT` | controls whether thought tags are allowed and/or extracted from the response, and in which format they're returned; one of:<br/>- none: leaves thoughts unparsed in `message.content`<br/>- deepseek: puts thoughts in `message.reasoning_content`<br/>- deepseek-legacy: keeps `<think>` tags in `message.content` while also populating `message.reasoning_content`<br/>(default: deepseek)<br/>(env: LLAMA_ARG_THINK) |
 | `--reasoning-budget N` | controls the amount of thinking allowed; currently only one of: -1 for unrestricted thinking budget, or 0 to disable thinking (default: -1)<br/>(env: LLAMA_ARG_THINK_BUDGET) |
@@ -886,7 +887,7 @@ Same as the `/v1/embeddings` endpoint.
 
 ### GET `/slots`: Returns the current slots processing state
 
-This endpoint is enabled by default and can be disabled with `--no-slots`. It can be used to query various per-slot metrics, such as speed, processed tokens, sampling parameters, etc.
+This endpoint is disabled by default and can be enabled with `--slots`. It can be used to query various per-slot metrics, such as speed, processed tokens, sampling parameters, etc. It returns the state of every slot, which can include other users' prompts and outputs, so only enable it on trusted deployments. When `--slot-admin-key` is set, this endpoint also requires `Authorization: Bearer <slot admin key>`.
 
 If query param `?fail_on_no_slot=1` is set, this endpoint will respond with status code 503 if there is no available slots.
 
@@ -1048,6 +1049,8 @@ Available metrics:
 - `llamacpp:n_past_max`: High watermark of the context size observed.
 
 ### POST `/slots/{id_slot}?action=save`: Save the prompt cache of the specified slot to a file.
+
+The `/slots/{id_slot}` actions (save, restore, erase) are disabled unless the server is started with both `--slot-save-path` and `--slot-admin-key`. Each request must send `Authorization: Bearer <slot admin key>`; regular `--api-key` keys are rejected. The slot admin key is only accepted on the `/slots` endpoints.
 
 *Options:*
 

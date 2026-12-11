@@ -46,6 +46,18 @@ def test_server_models():
     assert res.body["data"][0]["id"] == server.model_alias
 
 
+def test_server_slots_disabled_by_default():
+    global server
+    server.server_slots = None # neither --slots nor --no-slots
+    server.start()
+    res = server.make_request("GET", "/slots")
+    assert res.status_code == 501 # ERROR_TYPE_NOT_SUPPORTED
+    assert "error" in res.body
+    res = server.make_request("GET", "/props")
+    assert res.status_code == 200
+    assert res.body["endpoint_slots"] is False
+
+
 def test_server_slots():
     global server
 
