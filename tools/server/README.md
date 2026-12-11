@@ -186,7 +186,7 @@ The project is under active development, and we are [looking for feedback and co
 | `--cache-reuse N` | min chunk size to attempt reusing from the cache via KV shifting (default: 0)<br/>[(card)](https://ggml.ai/f0.png)<br/>(env: LLAMA_ARG_CACHE_REUSE) |
 | `--metrics` | enable prometheus compatible metrics endpoint (default: disabled)<br/>(env: LLAMA_ARG_ENDPOINT_METRICS) |
 | `--props` | enable changing global properties via POST /props (default: disabled)<br/>(env: LLAMA_ARG_ENDPOINT_PROPS) |
-| `--slots` | enable slots monitoring endpoint; it exposes the state of all slots, including their prompts and outputs when LLAMA_SERVER_SLOTS_DEBUG is set (default: disabled)<br/>(env: LLAMA_ARG_ENDPOINT_SLOTS) |
+| `--slots` | enable slots monitoring endpoint; it exposes the state of all slots, including their prompts and outputs when LLAMA_SERVER_SLOTS_DEBUG=1 (default: disabled)<br/>(env: LLAMA_ARG_ENDPOINT_SLOTS) |
 | `--no-slots` | disables slots monitoring endpoint<br/>(env: LLAMA_ARG_NO_ENDPOINT_SLOTS) |
 | `--slot-save-path PATH` | path to save slot kv cache (default: disabled) |
 | `--slot-admin-key KEY` | admin key required (as `Authorization: Bearer KEY`) for slot save/restore/erase; also required for GET /slots when set. Slot actions are disabled without it (default: none)<br/>(env: LLAMA_ARG_SLOT_ADMIN_KEY) |
@@ -887,7 +887,7 @@ Same as the `/v1/embeddings` endpoint.
 
 ### GET `/slots`: Returns the current slots processing state
 
-This endpoint is disabled by default and can be enabled with `--slots`. It can be used to query various per-slot metrics, such as speed, processed tokens, sampling parameters, etc. It returns the state of every slot, which includes other users' prompts and outputs when the `LLAMA_SERVER_SLOTS_DEBUG` environment variable is set, so only enable it on trusted deployments. When `--slot-admin-key` is set, this endpoint also requires `Authorization: Bearer <slot admin key>`.
+This endpoint is disabled by default and can be enabled with `--slots`. It can be used to query various per-slot metrics, such as speed, processed tokens, sampling parameters, etc. It returns the state of every slot, which includes other users' prompts and outputs when the `LLAMA_SERVER_SLOTS_DEBUG` environment variable is set to a non-zero number (e.g. `LLAMA_SERVER_SLOTS_DEBUG=1`), so only enable it on trusted deployments. When `--slot-admin-key` is set, this endpoint also requires `Authorization: Bearer <slot admin key>`.
 
 If query param `?fail_on_no_slot=1` is set, this endpoint will respond with status code 503 if there is no available slots.
 
