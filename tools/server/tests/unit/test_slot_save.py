@@ -174,6 +174,19 @@ def test_slot_admin_key_scoped_to_slots_with_api_prefix():
     assert res.status_code == 200
 
 
+def test_slot_admin_key_rejected_for_static_files(tmp_path):
+    global server
+    (tmp_path / "slots").mkdir()
+    (tmp_path / "slots" / "secret.txt").write_text("secret")
+    server.api_key = "regular-user-key"
+    server.public_path = str(tmp_path)
+    server.start()
+
+    # static files under a "slots" directory are not slot routes
+    res = server.make_request("GET", "/slots/secret.txt", headers=ADMIN_HEADERS)
+    assert res.status_code == 401
+
+
 def test_slots_list_requires_admin_key_when_set():
     global server
     server.server_slots = True
