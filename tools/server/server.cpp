@@ -4546,7 +4546,9 @@ int main(int argc, char ** argv) {
         }
 
         // the slot admin key is only valid for the slots endpoints
-        if (req.path.rfind("/slots", 0) == 0 && has_slot_admin_key(req)) {
+        const std::string slots_path = params.api_prefix + "/slots";
+        const bool is_slots_path = req.path == slots_path || req.path.rfind(slots_path + "/", 0) == 0;
+        if (is_slots_path && has_slot_admin_key(req)) {
             return true;
         }
 

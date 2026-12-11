@@ -159,6 +159,21 @@ def test_slot_action_rejects_regular_api_key(action: str, data: dict | None):
     assert res.status_code == 401
 
 
+def test_slot_admin_key_scoped_to_slots_with_api_prefix():
+    global server
+    server.api_key = "regular-user-key"
+    server.api_prefix = "/slotsx"
+    server.start()
+
+    # a prefix that starts with "/slots" must not turn the admin key into a general API key
+    res = server.make_request("POST", "/slotsx/completion", data={"prompt": "Hi"}, headers=ADMIN_HEADERS)
+    assert res.status_code == 401
+    assert res.body["error"]["type"] == "authentication_error"
+
+    res = server.make_request("POST", "/slotsx/slots/0?action=save", data={"filename": "slot0.bin"}, headers=ADMIN_HEADERS)
+    assert res.status_code == 200
+
+
 def test_slots_list_requires_admin_key_when_set():
     global server
     server.server_slots = True
