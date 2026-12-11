@@ -6,6 +6,7 @@ server = ServerPreset.tinyllama2()
 TEST_SLOT_ADMIN_KEY = "slot-admin-key-for-tests"
 ADMIN_HEADERS = {"Authorization": f"Bearer {TEST_SLOT_ADMIN_KEY}"}
 
+
 @pytest.fixture(autouse=True)
 def create_server():
     global server
