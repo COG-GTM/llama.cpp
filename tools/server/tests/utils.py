@@ -68,6 +68,7 @@ class ServerProcess:
     n_predict: int | None = None
     n_prompts: int | None = 0
     slot_save_path: str | None = None
+    slot_admin_key: str | None = None
     id_slot: int | None = None
     cache_prompt: bool | None = None
     n_slots: int | None = None
@@ -78,10 +79,12 @@ class ServerProcess:
     server_embeddings: bool | None = False
     server_reranking: bool | None = False
     server_metrics: bool | None = False
-    server_slots: bool | None = False
+    server_slots: bool | None = None
     pooling: str | None = None
     draft: int | None = None
     api_key: str | None = None
+    api_prefix: str | None = None
+    public_path: str | None = None
     lora_files: List[str] | None = None
     enable_ctx_shift: int | None = False
     draft_min: int | None = None
@@ -159,9 +162,9 @@ class ServerProcess:
             server_args.append("--reranking")
         if self.server_metrics:
             server_args.append("--metrics")
-        if self.server_slots:
+        if self.server_slots is True:
             server_args.append("--slots")
-        else:
+        elif self.server_slots is False:
             server_args.append("--no-slots")
         if self.pooling:
             server_args.extend(["--pooling", self.pooling])
@@ -181,6 +184,8 @@ class ServerProcess:
             server_args.extend(["--n-predict", self.n_predict])
         if self.slot_save_path:
             server_args.extend(["--slot-save-path", self.slot_save_path])
+        if self.slot_admin_key:
+            server_args.extend(["--slot-admin-key", self.slot_admin_key])
         if self.n_ga:
             server_args.extend(["--grp-attn-n", self.n_ga])
         if self.n_ga_w:
@@ -194,6 +199,10 @@ class ServerProcess:
             server_args.append("--context-shift")
         if self.api_key:
             server_args.extend(["--api-key", self.api_key])
+        if self.api_prefix:
+            server_args.extend(["--api-prefix", self.api_prefix])
+        if self.public_path:
+            server_args.extend(["--path", self.public_path])
         if self.draft_max:
             server_args.extend(["--draft-max", self.draft_max])
         if self.draft_min:
@@ -237,7 +246,7 @@ class ServerProcess:
         start_time = time.time()
         while time.time() - start_time < timeout_seconds:
             try:
-                response = self.make_request("GET", "/health", headers={
+                response = self.make_request("GET", f"{self.api_prefix or ''}/health", headers={
                     "Authorization": f"Bearer {self.api_key}" if self.api_key else None
                 })
                 if response.status_code == 200:
