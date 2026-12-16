@@ -293,7 +293,23 @@ def test_grammar_trigger_pattern_too_deep():
         "grammar_triggers": [{"type": 2, "value": "(" * 20000 + ")" * 20000}],
     })
     assert res.status_code == 400
-    assert "nested too deeply" in res.body["error"]["message"]
+    assert "too many groups" in res.body["error"]["message"]
+    res = server.make_request("GET", "/health")
+    assert res.status_code == 200
+
+
+def test_grammar_trigger_pattern_too_many_groups():
+    global server
+    server.start()
+    res = server.make_request("POST", "/completion", data={
+        "prompt": "I believe the meaning of life is",
+        "n_predict": 8,
+        "grammar": "root ::= [a-z ]+",
+        "grammar_lazy": True,
+        "grammar_triggers": [{"type": 2, "value": "(a?)" * 200}, {"type": 2, "value": "(b?)" * 200}],
+    })
+    assert res.status_code == 400
+    assert "too many groups" in res.body["error"]["message"]
     res = server.make_request("GET", "/health")
     assert res.status_code == 200
 
