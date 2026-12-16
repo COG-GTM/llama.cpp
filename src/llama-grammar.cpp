@@ -8,6 +8,17 @@
 #include <algorithm>
 #include <stdexcept>
 
+// Trigger patterns may come from untrusted requests. The default libstdc++ std::regex executor backtracks
+// recursively (exponential time, stack depth proportional to the input), so use its Thompson-NFA executor
+// where available and bound the amount of text the patterns are matched against.
+#if defined(__GLIBCXX__)
+static constexpr std::regex::flag_type LLAMA_GRAMMAR_TRIGGER_REGEX_FLAGS = std::regex::ECMAScript | std::regex_constants::__polynomial;
+static constexpr size_t LLAMA_GRAMMAR_TRIGGER_BUFFER_MAX = 32 * 1024;
+#else
+static constexpr std::regex::flag_type LLAMA_GRAMMAR_TRIGGER_REGEX_FLAGS = std::regex::ECMAScript;
+static constexpr size_t LLAMA_GRAMMAR_TRIGGER_BUFFER_MAX = 4 * 1024;
+#endif
+
 //
 // helpers
 //
@@ -1059,7 +1070,12 @@ struct llama_grammar * llama_grammar_init_impl(
         GGML_ASSERT(trigger_patterns != nullptr);
         auto & trigger = vec_trigger_patterns.emplace_back();
         trigger.pattern = trigger_patterns[i];
-        trigger.regex = std::regex(trigger.pattern);
+        try {
+            trigger.regex = std::regex(trigger.pattern, LLAMA_GRAMMAR_TRIGGER_REGEX_FLAGS);
+        } catch (const std::exception & e) {
+            LLAMA_LOG_ERROR("%s: invalid grammar trigger pattern '%s': %s\n", __func__, trigger.pattern.c_str(), e.what());
+            return nullptr;
+        }
     }
 
     // Important: vec_rules has to be moved here, not copied, because stacks contains
@@ -1172,10 +1188,19 @@ void llama_grammar_accept_impl(struct llama_grammar & grammar, llama_token token
             return;
         } else {
             grammar.trigger_buffer += piece;
+            if (grammar.trigger_buffer.size() > LLAMA_GRAMMAR_TRIGGER_BUFFER_MAX) {
+                grammar.trigger_buffer.erase(0, grammar.trigger_buffer.size() - LLAMA_GRAMMAR_TRIGGER_BUFFER_MAX);
+            }
 
             std::smatch match;
             for (const auto & trigger_pattern : grammar.trigger_patterns) {
-                if (std::regex_match(grammar.trigger_buffer, match, trigger_pattern.regex)) {
+                bool matched = false;
+                try {
+                    matched = std::regex_match(grammar.trigger_buffer, match, trigger_pattern.regex);
+                } catch (const std::exception & e) {
+                    LLAMA_LOG_WARN("%s: failed to match grammar trigger pattern '%s': %s\n", __func__, trigger_pattern.pattern.c_str(), e.what());
+                }
+                if (matched) {
                     grammar.awaiting_trigger = false;
                     // get from the first matched capturing group to the end of the string
                     size_t start = std::string::npos;

@@ -25,6 +25,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <regex>
 #include <signal.h>
 #include <thread>
 #include <unordered_map>
@@ -33,6 +34,7 @@
 using json = nlohmann::ordered_json;
 
 constexpr int HTTP_POLLING_SECONDS = 1;
+constexpr size_t SERVER_MAX_GRAMMAR_TRIGGER_PATTERN_LENGTH = 8192;
 
 enum stop_type {
     STOP_TYPE_NONE,
@@ -490,6 +492,14 @@ struct server_task {
                             SRV_DBG("Grammar trigger pattern full: `%s`\n", ct.value.value.c_str());
                         } else {
                             throw std::runtime_error("Unknown grammar trigger type");
+                        }
+                        if (ct.value.value.size() > SERVER_MAX_GRAMMAR_TRIGGER_PATTERN_LENGTH) {
+                            throw std::runtime_error("Grammar trigger pattern is too long (max " + std::to_string(SERVER_MAX_GRAMMAR_TRIGGER_PATTERN_LENGTH) + " characters)");
+                        }
+                        try {
+                            std::regex validated(ct.value.value);
+                        } catch (const std::regex_error & e) {
+                            throw std::runtime_error(std::string("Invalid grammar trigger pattern: ") + e.what());
                         }
                         params.sampling.grammar_triggers.emplace_back(std::move(ct.value));
                     }

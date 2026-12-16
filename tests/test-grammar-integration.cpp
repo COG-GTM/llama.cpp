@@ -1319,6 +1319,14 @@ static void test_json_schema() {
     );
 }
 
+static void test_failure_invalid_trigger_pattern() {
+    fprintf(stderr, "⚫ Testing failure for invalid lazy grammar trigger pattern\n");
+    const char * patterns[] = { "(" };
+    llama_grammar * grammar = llama_grammar_init_impl(nullptr, "root ::= \"a\"", "root", true, patterns, 1, nullptr, 0);
+    assert(grammar == nullptr);
+    fprintf(stdout, "  ✅︎\n");
+}
+
 int main() {
     fprintf(stdout, "Running grammar integration tests...\n");
     test_simple_grammar();
@@ -1328,6 +1336,7 @@ int main() {
     test_failure_missing_root();
     test_failure_missing_reference();
     test_failure_left_recursion();
+    test_failure_invalid_trigger_pattern();
     test_json_schema();
     fprintf(stdout, "All tests passed.\n");
     return 0;

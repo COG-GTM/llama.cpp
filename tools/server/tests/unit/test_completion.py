@@ -233,6 +233,55 @@ def test_nocache_long_input_prompt():
     })
     assert res.status_code == 400
 
+def test_invalid_grammar_trigger_pattern():
+    global server
+    server.start()
+    res = server.make_request("POST", "/completion", data={
+        "prompt": "I believe the meaning of life is",
+        "n_predict": 8,
+        "grammar": "root ::= [a-z ]+",
+        "grammar_lazy": True,
+        "grammar_triggers": [{"type": 2, "value": "("}],
+    })
+    assert res.status_code == 400
+    assert "Invalid grammar trigger pattern" in res.body["error"]["message"]
+    # server must keep serving
+    res = server.make_request("POST", "/completion", data={
+        "prompt": "I believe the meaning of life is",
+        "n_predict": 8,
+    })
+    assert res.status_code == 200
+
+
+def test_grammar_trigger_pattern_too_long():
+    global server
+    server.start()
+    res = server.make_request("POST", "/completion", data={
+        "prompt": "I believe the meaning of life is",
+        "n_predict": 8,
+        "grammar": "root ::= [a-z ]+",
+        "grammar_lazy": True,
+        "grammar_triggers": [{"type": 2, "value": "a" * 10000}],
+    })
+    assert res.status_code == 400
+
+
+def test_catastrophic_grammar_trigger_pattern():
+    global server
+    server.start()
+    # exponential backtracking with a recursive regex executor
+    res = server.make_request("POST", "/completion", data={
+        "prompt": "I believe the meaning of life is",
+        "n_predict": 64,
+        "grammar": "root ::= [a-z ]+",
+        "grammar_lazy": True,
+        "grammar_triggers": [{"type": 3, "value": "([\\s\\S]|[\\s\\S])*QQQQ"}],
+    }, timeout=30)
+    assert res.status_code == 200
+    res = server.make_request("GET", "/health")
+    assert res.status_code == 200
+
+
 def test_json_prompt_no_mtmd():
     global server
     server.start()
