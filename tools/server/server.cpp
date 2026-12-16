@@ -4998,6 +4998,10 @@ int main(int argc, char ** argv) {
                 inputs = tokenize_input_prompts(ctx_server.vocab, ctx_server.mctx, prompt, true, true);
             }
             const size_t n_ctx_slot = ctx_server.n_ctx / ctx_server.params_base.n_parallel;
+            const slot_params params = server_task::params_from_json_cmpl(
+                    ctx_server.ctx,
+                    ctx_server.params_base,
+                    data);
             tasks.reserve(inputs.size());
             for (size_t i = 0; i < inputs.size(); i++) {
                 auto n_prompt_tokens = inputs[i].size();
@@ -5014,10 +5018,7 @@ int main(int argc, char ** argv) {
                 task.index = i;
 
                 task.tokens = std::move(inputs[i]);
-                task.params = server_task::params_from_json_cmpl(
-                        ctx_server.ctx,
-                        ctx_server.params_base,
-                        data);
+                task.params = params;
                 task.id_slot = json_value(data, "id_slot", -1);
 
                 // OAI-compat
