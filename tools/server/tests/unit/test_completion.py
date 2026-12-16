@@ -312,6 +312,15 @@ def test_grammar_trigger_pattern_too_many_groups():
     assert "too many groups" in res.body["error"]["message"]
     res = server.make_request("GET", "/health")
     assert res.status_code == 200
+    # pattern_full triggers are compiled separately, so the limit applies to each one
+    res = server.make_request("POST", "/completion", data={
+        "prompt": "I believe the meaning of life is",
+        "n_predict": 8,
+        "grammar": "root ::= [a-z ]+",
+        "grammar_lazy": True,
+        "grammar_triggers": [{"type": 3, "value": "(a?)" * 200 + "QQQQ"}, {"type": 3, "value": "(b?)" * 200 + "QQQQ"}],
+    })
+    assert res.status_code == 200
 
 
 def test_catastrophic_grammar_trigger_pattern():
