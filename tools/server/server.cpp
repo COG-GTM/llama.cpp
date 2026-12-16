@@ -35,6 +35,7 @@ using json = nlohmann::ordered_json;
 
 constexpr int HTTP_POLLING_SECONDS = 1;
 constexpr size_t SERVER_MAX_GRAMMAR_TRIGGER_PATTERN_LENGTH = 64 * 1024;
+constexpr int    SERVER_MAX_GRAMMAR_TRIGGER_PATTERN_DEPTH  = 256; // std::regex compilers recurse per nested group
 // must match the flags used by llama_grammar_init_impl (src/llama-grammar.cpp)
 #if defined(__GLIBCXX__)
 constexpr std::regex::flag_type SERVER_GRAMMAR_TRIGGER_REGEX_FLAGS = std::regex::ECMAScript | std::regex_constants::__polynomial;
@@ -503,8 +504,25 @@ struct server_task {
                             if (ct.value.value.size() > SERVER_MAX_GRAMMAR_TRIGGER_PATTERN_LENGTH) {
                                 throw std::runtime_error("Grammar trigger pattern is too long (max " + std::to_string(SERVER_MAX_GRAMMAR_TRIGGER_PATTERN_LENGTH) + " characters)");
                             }
+                            const auto & pattern = ct.value.value;
+                            int depth = 0;
+                            bool in_class = false;
+                            for (size_t i = 0; i < pattern.size(); i++) {
+                                const char c = pattern[i];
+                                if (c == '\\') {
+                                    i++;
+                                } else if (in_class) {
+                                    in_class = c != ']';
+                                } else if (c == '[') {
+                                    in_class = true;
+                                } else if (c == ')') {
+                                    depth = std::max(0, depth - 1);
+                                } else if (c == '(' && ++depth > SERVER_MAX_GRAMMAR_TRIGGER_PATTERN_DEPTH) {
+                                    throw std::runtime_error("Grammar trigger pattern is nested too deeply (max " + std::to_string(SERVER_MAX_GRAMMAR_TRIGGER_PATTERN_DEPTH) + " groups)");
+                                }
+                            }
                             try {
-                                std::regex validated(ct.value.value, SERVER_GRAMMAR_TRIGGER_REGEX_FLAGS);
+                                std::regex validated(pattern, SERVER_GRAMMAR_TRIGGER_REGEX_FLAGS);
                             } catch (const std::regex_error & e) {
                                 throw std::runtime_error(std::string("Invalid grammar trigger pattern: ") + e.what());
                             }
