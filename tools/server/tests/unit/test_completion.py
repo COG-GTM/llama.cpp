@@ -261,9 +261,23 @@ def test_grammar_trigger_pattern_too_long():
         "n_predict": 8,
         "grammar": "root ::= [a-z ]+",
         "grammar_lazy": True,
-        "grammar_triggers": [{"type": 2, "value": "a" * 10000}],
+        "grammar_triggers": [{"type": 2, "value": "a" * 70000}],
     })
     assert res.status_code == 400
+
+
+def test_grammar_trigger_pattern_backreference():
+    global server
+    server.start()
+    res = server.make_request("POST", "/completion", data={
+        "prompt": "I believe the meaning of life is",
+        "n_predict": 8,
+        "grammar": "root ::= [a-z ]+",
+        "grammar_lazy": True,
+        "grammar_triggers": [{"type": 3, "value": "(a)\\1[\\s\\S]*"}],
+    })
+    assert res.status_code == 400
+    assert "Invalid grammar trigger pattern" in res.body["error"]["message"]
 
 
 def test_catastrophic_grammar_trigger_pattern():

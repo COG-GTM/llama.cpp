@@ -34,7 +34,13 @@
 using json = nlohmann::ordered_json;
 
 constexpr int HTTP_POLLING_SECONDS = 1;
-constexpr size_t SERVER_MAX_GRAMMAR_TRIGGER_PATTERN_LENGTH = 8192;
+constexpr size_t SERVER_MAX_GRAMMAR_TRIGGER_PATTERN_LENGTH = 64 * 1024;
+// must match the flags used by llama_grammar_init_impl (src/llama-grammar.cpp)
+#if defined(__GLIBCXX__)
+constexpr std::regex::flag_type SERVER_GRAMMAR_TRIGGER_REGEX_FLAGS = std::regex::ECMAScript | std::regex_constants::__polynomial;
+#else
+constexpr std::regex::flag_type SERVER_GRAMMAR_TRIGGER_REGEX_FLAGS = std::regex::ECMAScript;
+#endif
 
 enum stop_type {
     STOP_TYPE_NONE,
@@ -493,13 +499,15 @@ struct server_task {
                         } else {
                             throw std::runtime_error("Unknown grammar trigger type");
                         }
-                        if (ct.value.value.size() > SERVER_MAX_GRAMMAR_TRIGGER_PATTERN_LENGTH) {
-                            throw std::runtime_error("Grammar trigger pattern is too long (max " + std::to_string(SERVER_MAX_GRAMMAR_TRIGGER_PATTERN_LENGTH) + " characters)");
-                        }
-                        try {
-                            std::regex validated(ct.value.value);
-                        } catch (const std::regex_error & e) {
-                            throw std::runtime_error(std::string("Invalid grammar trigger pattern: ") + e.what());
+                        if (params.sampling.grammar_lazy) {
+                            if (ct.value.value.size() > SERVER_MAX_GRAMMAR_TRIGGER_PATTERN_LENGTH) {
+                                throw std::runtime_error("Grammar trigger pattern is too long (max " + std::to_string(SERVER_MAX_GRAMMAR_TRIGGER_PATTERN_LENGTH) + " characters)");
+                            }
+                            try {
+                                std::regex validated(ct.value.value, SERVER_GRAMMAR_TRIGGER_REGEX_FLAGS);
+                            } catch (const std::regex_error & e) {
+                                throw std::runtime_error(std::string("Invalid grammar trigger pattern: ") + e.what());
+                            }
                         }
                         params.sampling.grammar_triggers.emplace_back(std::move(ct.value));
                     }
