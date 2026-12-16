@@ -1073,7 +1073,7 @@ struct llama_grammar * llama_grammar_init_impl(
         try {
             trigger.regex = std::regex(trigger.pattern, LLAMA_GRAMMAR_TRIGGER_REGEX_FLAGS);
         } catch (const std::exception & e) {
-            LLAMA_LOG_ERROR("%s: invalid grammar trigger pattern '%s': %s\n", __func__, trigger.pattern.c_str(), e.what());
+            LLAMA_LOG_ERROR("%s: invalid grammar trigger pattern #%zu: %s\n", __func__, i, e.what());
             return nullptr;
         }
     }
@@ -1198,7 +1198,7 @@ void llama_grammar_accept_impl(struct llama_grammar & grammar, llama_token token
                 try {
                     matched = std::regex_match(grammar.trigger_buffer, match, trigger_pattern.regex);
                 } catch (const std::exception & e) {
-                    LLAMA_LOG_WARN("%s: failed to match grammar trigger pattern '%s': %s\n", __func__, trigger_pattern.pattern.c_str(), e.what());
+                    LLAMA_LOG_WARN("%s: failed to match grammar trigger pattern: %s\n", __func__, e.what());
                 }
                 if (matched) {
                     grammar.awaiting_trigger = false;
