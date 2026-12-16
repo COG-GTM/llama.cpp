@@ -25,6 +25,7 @@
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <regex>
 #include <signal.h>
 #include <thread>
 #include <unordered_map>
@@ -33,6 +34,14 @@
 using json = nlohmann::ordered_json;
 
 constexpr int HTTP_POLLING_SECONDS = 1;
+constexpr size_t SERVER_MAX_GRAMMAR_TRIGGER_PATTERN_LENGTH = 64 * 1024;
+constexpr int    SERVER_MAX_GRAMMAR_TRIGGER_GROUPS         = 256; // per compiled regex; compile recursion and per-state capture copies grow with groups
+// must match the flags used by llama_grammar_init_impl (src/llama-grammar.cpp)
+#if defined(__GLIBCXX__)
+constexpr std::regex::flag_type SERVER_GRAMMAR_TRIGGER_REGEX_FLAGS = std::regex::ECMAScript | std::regex_constants::__polynomial;
+#else
+constexpr std::regex::flag_type SERVER_GRAMMAR_TRIGGER_REGEX_FLAGS = std::regex::ECMAScript;
+#endif
 
 enum stop_type {
     STOP_TYPE_NONE,
@@ -463,6 +472,7 @@ struct server_task {
             }
             const auto grammar_triggers = data.find("grammar_triggers");
             if (grammar_triggers != data.end()) {
+                int n_pattern_groups = 0; // pattern (anywhere) triggers are joined into one regex by common_sampler_init
                 for (const auto & t : *grammar_triggers) {
                     server_grammar_trigger ct(t);
                     if (ct.value.type == COMMON_GRAMMAR_TRIGGER_TYPE_WORD) {
@@ -490,6 +500,32 @@ struct server_task {
                             SRV_DBG("Grammar trigger pattern full: `%s`\n", ct.value.value.c_str());
                         } else {
                             throw std::runtime_error("Unknown grammar trigger type");
+                        }
+                        if (params.sampling.grammar_lazy) {
+                            if (ct.value.value.size() > SERVER_MAX_GRAMMAR_TRIGGER_PATTERN_LENGTH) {
+                                throw std::runtime_error("Grammar trigger pattern is too long (max " + std::to_string(SERVER_MAX_GRAMMAR_TRIGGER_PATTERN_LENGTH) + " characters)");
+                            }
+                            const auto & pattern = ct.value.value;
+                            int n_full_groups = 0;
+                            int & n_groups = ct.value.type == COMMON_GRAMMAR_TRIGGER_TYPE_PATTERN ? n_pattern_groups : n_full_groups;
+                            bool in_class = false;
+                            for (size_t i = 0; i < pattern.size(); i++) {
+                                const char c = pattern[i];
+                                if (c == '\\') {
+                                    i++;
+                                } else if (in_class) {
+                                    in_class = c != ']';
+                                } else if (c == '[') {
+                                    in_class = true;
+                                } else if (c == '(' && ++n_groups > SERVER_MAX_GRAMMAR_TRIGGER_GROUPS) {
+                                    throw std::runtime_error("Grammar trigger patterns have too many groups (max " + std::to_string(SERVER_MAX_GRAMMAR_TRIGGER_GROUPS) + ")");
+                                }
+                            }
+                            try {
+                                std::regex validated(pattern, SERVER_GRAMMAR_TRIGGER_REGEX_FLAGS);
+                            } catch (const std::regex_error & e) {
+                                throw std::runtime_error(std::string("Invalid grammar trigger pattern: ") + e.what());
+                            }
                         }
                         params.sampling.grammar_triggers.emplace_back(std::move(ct.value));
                     }
@@ -4964,6 +5000,10 @@ int main(int argc, char ** argv) {
                 inputs = tokenize_input_prompts(ctx_server.vocab, ctx_server.mctx, prompt, true, true);
             }
             const size_t n_ctx_slot = ctx_server.n_ctx / ctx_server.params_base.n_parallel;
+            const slot_params params = server_task::params_from_json_cmpl(
+                    ctx_server.ctx,
+                    ctx_server.params_base,
+                    data);
             tasks.reserve(inputs.size());
             for (size_t i = 0; i < inputs.size(); i++) {
                 auto n_prompt_tokens = inputs[i].size();
@@ -4980,10 +5020,7 @@ int main(int argc, char ** argv) {
                 task.index = i;
 
                 task.tokens = std::move(inputs[i]);
-                task.params = server_task::params_from_json_cmpl(
-                        ctx_server.ctx,
-                        ctx_server.params_base,
-                        data);
+                task.params = params;
                 task.id_slot = json_value(data, "id_slot", -1);
 
                 // OAI-compat

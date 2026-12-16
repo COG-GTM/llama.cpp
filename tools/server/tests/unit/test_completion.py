@@ -1,4 +1,5 @@
 import pytest
+import sys
 import requests
 import time
 from openai import OpenAI
@@ -232,6 +233,111 @@ def test_nocache_long_input_prompt():
         "cache_prompt": False,
     })
     assert res.status_code == 400
+
+def test_invalid_grammar_trigger_pattern():
+    global server
+    server.start()
+    res = server.make_request("POST", "/completion", data={
+        "prompt": "I believe the meaning of life is",
+        "n_predict": 8,
+        "grammar": "root ::= [a-z ]+",
+        "grammar_lazy": True,
+        "grammar_triggers": [{"type": 2, "value": "("}],
+    })
+    assert res.status_code == 400
+    assert "Invalid grammar trigger pattern" in res.body["error"]["message"]
+    # server must keep serving
+    res = server.make_request("POST", "/completion", data={
+        "prompt": "I believe the meaning of life is",
+        "n_predict": 8,
+    })
+    assert res.status_code == 200
+
+
+def test_grammar_trigger_pattern_too_long():
+    global server
+    server.start()
+    res = server.make_request("POST", "/completion", data={
+        "prompt": "I believe the meaning of life is",
+        "n_predict": 8,
+        "grammar": "root ::= [a-z ]+",
+        "grammar_lazy": True,
+        "grammar_triggers": [{"type": 2, "value": "a" * 70000}],
+    })
+    assert res.status_code == 400
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="backreferences are only rejected by libstdc++'s polynomial regex mode")
+def test_grammar_trigger_pattern_backreference():
+    global server
+    server.start()
+    res = server.make_request("POST", "/completion", data={
+        "prompt": "I believe the meaning of life is",
+        "n_predict": 8,
+        "grammar": "root ::= [a-z ]+",
+        "grammar_lazy": True,
+        "grammar_triggers": [{"type": 3, "value": "(a)\\1[\\s\\S]*"}],
+    })
+    assert res.status_code == 400
+    assert "Invalid grammar trigger pattern" in res.body["error"]["message"]
+
+
+def test_grammar_trigger_pattern_too_deep():
+    global server
+    server.start()
+    res = server.make_request("POST", "/completion", data={
+        "prompt": "I believe the meaning of life is",
+        "n_predict": 8,
+        "grammar": "root ::= [a-z ]+",
+        "grammar_lazy": True,
+        "grammar_triggers": [{"type": 2, "value": "(" * 20000 + ")" * 20000}],
+    })
+    assert res.status_code == 400
+    assert "too many groups" in res.body["error"]["message"]
+    res = server.make_request("GET", "/health")
+    assert res.status_code == 200
+
+
+def test_grammar_trigger_pattern_too_many_groups():
+    global server
+    server.start()
+    res = server.make_request("POST", "/completion", data={
+        "prompt": "I believe the meaning of life is",
+        "n_predict": 8,
+        "grammar": "root ::= [a-z ]+",
+        "grammar_lazy": True,
+        "grammar_triggers": [{"type": 2, "value": "(a?)" * 200}, {"type": 2, "value": "(b?)" * 200}],
+    })
+    assert res.status_code == 400
+    assert "too many groups" in res.body["error"]["message"]
+    res = server.make_request("GET", "/health")
+    assert res.status_code == 200
+    # pattern_full triggers are compiled separately, so the limit applies to each one
+    res = server.make_request("POST", "/completion", data={
+        "prompt": "I believe the meaning of life is",
+        "n_predict": 8,
+        "grammar": "root ::= [a-z ]+",
+        "grammar_lazy": True,
+        "grammar_triggers": [{"type": 3, "value": "(a?)" * 200 + "QQQQ"}, {"type": 3, "value": "(b?)" * 200 + "QQQQ"}],
+    })
+    assert res.status_code == 200
+
+
+def test_catastrophic_grammar_trigger_pattern():
+    global server
+    server.start()
+    # exponential backtracking with a recursive regex executor
+    res = server.make_request("POST", "/completion", data={
+        "prompt": "I believe the meaning of life is",
+        "n_predict": 64,
+        "grammar": "root ::= [a-z ]+",
+        "grammar_lazy": True,
+        "grammar_triggers": [{"type": 3, "value": "([\\s\\S]|[\\s\\S])*QQQQ"}],
+    }, timeout=30)
+    assert res.status_code == 200
+    res = server.make_request("GET", "/health")
+    assert res.status_code == 200
+
 
 def test_json_prompt_no_mtmd():
     global server
