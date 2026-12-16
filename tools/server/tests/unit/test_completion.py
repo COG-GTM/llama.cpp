@@ -1,4 +1,5 @@
 import pytest
+import sys
 import requests
 import time
 from openai import OpenAI
@@ -266,6 +267,7 @@ def test_grammar_trigger_pattern_too_long():
     assert res.status_code == 400
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="backreferences are only rejected by libstdc++'s polynomial regex mode")
 def test_grammar_trigger_pattern_backreference():
     global server
     server.start()
@@ -278,6 +280,22 @@ def test_grammar_trigger_pattern_backreference():
     })
     assert res.status_code == 400
     assert "Invalid grammar trigger pattern" in res.body["error"]["message"]
+
+
+def test_grammar_trigger_pattern_too_deep():
+    global server
+    server.start()
+    res = server.make_request("POST", "/completion", data={
+        "prompt": "I believe the meaning of life is",
+        "n_predict": 8,
+        "grammar": "root ::= [a-z ]+",
+        "grammar_lazy": True,
+        "grammar_triggers": [{"type": 2, "value": "(" * 20000 + ")" * 20000}],
+    })
+    assert res.status_code == 400
+    assert "nested too deeply" in res.body["error"]["message"]
+    res = server.make_request("GET", "/health")
+    assert res.status_code == 200
 
 
 def test_catastrophic_grammar_trigger_pattern():
