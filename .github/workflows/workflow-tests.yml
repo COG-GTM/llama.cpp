@@ -1,0 +1,23 @@
+name: Workflow tests
+
+on:
+  push:
+    branches:
+      - master
+    paths: ['.github/workflows/devin-on-label.yml', '.github/workflows/workflow-tests.yml', '.github/tests/**']
+  pull_request:
+    paths: ['.github/workflows/devin-on-label.yml', '.github/workflows/workflow-tests.yml', '.github/tests/**']
+
+permissions:
+  contents: read
+
+jobs:
+  devin-on-label-injection:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install pyyaml
+      - run: python .github/tests/test_devin_on_label.py -v
