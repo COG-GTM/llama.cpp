@@ -3594,7 +3594,7 @@ struct server_context {
                 // Shift context
                 int n_keep = slot.task->params.n_keep < 0 ? slot.n_prompt_tokens() : slot.task->params.n_keep;
 
-                if (add_bos_token) {
+                if (add_bos_token && n_keep < slot.n_ctx - 4) {
                     n_keep += 1;
                 }
 
