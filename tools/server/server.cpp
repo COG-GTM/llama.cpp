@@ -361,6 +361,10 @@ struct server_task {
         params.speculative.n_min = std::max(params.speculative.n_min, 0);
         params.speculative.n_max = std::max(params.speculative.n_max, 0);
 
+        if (params.n_discard < 0) {
+            throw std::runtime_error("Error: n_discard must be >= 0");
+        }
+
         // Use OpenAI API logprobs only if n_probs wasn't provided
         if (data.contains("logprobs") && params.sampling.n_probs == defaults.sampling.n_probs){
             params.sampling.n_probs = json_value(data, "logprobs", defaults.sampling.n_probs);
@@ -3597,7 +3601,7 @@ struct server_context {
                 n_keep = std::min(slot.n_ctx - 4, n_keep);
 
                 const int n_left    = slot.n_past - n_keep;
-                const int n_discard = slot.task->params.n_discard ? slot.task->params.n_discard : (n_left / 2);
+                const int n_discard = slot.task->params.n_discard > 0 ? std::min(slot.task->params.n_discard, n_left) : (n_left / 2);
 
                 SLT_WRN(slot, "slot context shift, n_keep = %d, n_left = %d, n_discard = %d\n", n_keep, n_left, n_discard);
 

@@ -87,3 +87,44 @@ def test_ctx_shift_disabled_stream():
         else:
             assert choice["finish_reason"] is None
             content += choice["text"]
+
+
+@pytest.mark.parametrize("n_discard", [-10, -200])
+def test_ctx_shift_negative_n_discard_rejected(n_discard: int):
+    global server
+    server.enable_ctx_shift = True
+    server.start()
+    res = server.make_request("POST", "/completion", data={
+        "n_predict": 96,
+        "n_keep": 10,
+        "n_discard": n_discard,
+        "prompt": SHORT_TEXT,
+    })
+    assert res.status_code == 400
+    assert "n_discard" in res.body["error"]["message"]
+    # server must still be alive and able to shift context normally
+    res = server.make_request("POST", "/completion", data={
+        "n_predict": 96,
+        "prompt": SHORT_TEXT,
+    })
+    assert res.status_code == 200
+    assert res.body["timings"]["predicted_n"] == 96
+    assert res.body["truncated"] is True
+
+
+@pytest.mark.parametrize("n_discard", [1000000, 2147483647])
+def test_ctx_shift_large_n_discard_clamped(n_discard: int):
+    global server
+    server.enable_ctx_shift = True
+    server.start()
+    res = server.make_request("POST", "/completion", data={
+        "n_predict": 96,
+        "n_keep": 10,
+        "n_discard": n_discard,
+        "prompt": SHORT_TEXT,
+    })
+    assert res.status_code == 200
+    assert res.body["timings"]["predicted_n"] == 96
+    assert res.body["truncated"] is True
+    res = server.make_request("GET", "/health")
+    assert res.status_code == 200
