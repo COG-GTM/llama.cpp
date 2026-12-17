@@ -87,3 +87,65 @@ def test_ctx_shift_disabled_stream():
         else:
             assert choice["finish_reason"] is None
             content += choice["text"]
+
+
+@pytest.mark.parametrize("n_discard", [-10, -200])
+def test_ctx_shift_negative_n_discard_rejected(n_discard: int):
+    global server
+    server.enable_ctx_shift = True
+    server.start()
+    res = server.make_request("POST", "/completion", data={
+        "n_predict": 96,
+        "n_keep": 10,
+        "n_discard": n_discard,
+        "prompt": SHORT_TEXT,
+    })
+    assert res.status_code == 400
+    assert "n_discard" in res.body["error"]["message"]
+    # server must still be alive and able to shift context normally
+    res = server.make_request("POST", "/completion", data={
+        "n_predict": 96,
+        "prompt": SHORT_TEXT,
+    })
+    assert res.status_code == 200
+    assert res.body["timings"]["predicted_n"] == 96
+    assert res.body["truncated"] is True
+
+
+@pytest.mark.parametrize("n_discard", [1000000, 2147483647])
+def test_ctx_shift_large_n_discard_clamped(n_discard: int):
+    global server
+    server.enable_ctx_shift = True
+    server.start()
+    res = server.make_request("POST", "/completion", data={
+        "n_predict": 96,
+        "n_keep": 10,
+        "n_discard": n_discard,
+        "prompt": SHORT_TEXT,
+    })
+    assert res.status_code == 200
+    assert res.body["timings"]["predicted_n"] == 96
+    assert res.body["truncated"] is True
+    # clamped to n_left: the shift drops everything after n_keep (the n_left/2 default would keep ~199 tokens)
+    assert res.body["tokens_cached"] < 128
+    res = server.make_request("GET", "/health")
+    assert res.status_code == 200
+
+
+@pytest.mark.parametrize("n_discard", [0, 1000000])
+def test_ctx_shift_max_n_keep(n_discard: int):
+    global server
+    server.enable_ctx_shift = True
+    server.start()
+    res = server.make_request("POST", "/completion", data={
+        "n_predict": 96,
+        "n_keep": 2147483647,
+        "n_discard": n_discard,
+        "prompt": SHORT_TEXT,
+    })
+    assert res.status_code == 200
+    assert res.body["timings"]["predicted_n"] == 96
+    assert res.body["truncated"] is True
+    assert res.body["tokens_cached"] < 256
+    res = server.make_request("GET", "/health")
+    assert res.status_code == 200
