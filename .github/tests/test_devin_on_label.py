@@ -46,7 +46,7 @@ done
 """
 
 
-def context_value(expr: str) -> str:
+def context_value(expr: str, outputs: dict) -> str:
     values = {
         "github.event.issue.html_url": "https://github.com/COG-GTM/llama.cpp/issues/4242",
         "github.event.issue.title": MALICIOUS_TITLE,
@@ -56,16 +56,21 @@ def context_value(expr: str) -> str:
         "github.repository": "COG-GTM/llama.cpp",
         "secrets.DEVIN_API_KEY": "dummy-devin-key",
         "secrets.GITHUB_TOKEN": "dummy-github-token",
-        "steps.devin.outputs.url": SESSION_URL,
-        "steps.devin.outputs.is_new_session": "true",
     }
+    for step_id, step_outputs in outputs.items():
+        for key, value in step_outputs.items():
+            values[f"steps.{step_id}.outputs.{key}"] = value
     if expr not in values:
         raise KeyError(f"unexpected expression in run script: {expr}")
     return values[expr]
 
 
-def render(text: str) -> str:
-    return EXPR_RE.sub(lambda m: context_value(m.group(1)), text)
+def render(text: str, outputs: dict) -> str:
+    return EXPR_RE.sub(lambda m: context_value(m.group(1), outputs), text)
+
+
+def read_outputs(path: Path) -> dict:
+    return dict(line.split("=", 1) for line in path.read_text().splitlines() if "=" in line)
 
 
 class DevinOnLabelWorkflowTest(unittest.TestCase):
@@ -97,6 +102,7 @@ class DevinOnLabelWorkflowTest(unittest.TestCase):
             curl_log = tmp_path / "curl.log"
             github_env = tmp_path / "github_env"
             github_env.touch()
+            outputs: dict = {}
 
             for step in self.steps:
                 if "run" not in step:
@@ -112,14 +118,19 @@ class DevinOnLabelWorkflowTest(unittest.TestCase):
                     "GITHUB_ENV": str(github_env),
                     "GITHUB_OUTPUT": str(github_output),
                 })
-                env.update({k: render(str(v)) for k, v in step.get("env", {}).items()})
+                env.update({k: render(str(v), outputs) for k, v in step.get("env", {}).items()})
                 script = work / "step.sh"
-                script.write_text(render(step["run"]))
+                script.write_text(render(step["run"], outputs))
                 # GitHub's default shell for run steps: bash --noprofile --norc -eo pipefail {0}
                 subprocess.run(["bash", "--noprofile", "--norc", "-eo", "pipefail", str(script)],
                                cwd=work, env=env, check=False, capture_output=True)
+                if "id" in step:
+                    outputs[step["id"]] = read_outputs(github_output)
 
             self.assertEqual(sorted(p.name for p in pwn.iterdir()), [], "issue payload executed as shell")
+            # the comment step only runs when these outputs satisfy its `if:` condition
+            self.assertEqual(outputs.get("devin", {}).get("url"), SESSION_URL)
+            self.assertEqual(outputs.get("devin", {}).get("is_new_session"), "true")
             self.assertEqual(github_env.read_text(), "", "issue payload wrote to GITHUB_ENV")
 
             prompt = (work / "prompt.txt").read_text()
